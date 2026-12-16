@@ -33,29 +33,41 @@ async function waitVaadin(page) {
 }
 
 async function login(page) {
+  const step = name => { result.loginStep = name; log('вход:', name); };
+  step('открываю WSP');
   await page.goto(BASE, { waitUntil: 'domcontentloaded' });
-  await waitVaadin(page);
-  // Русский язык интерфейса (флаг ru.png), чтобы тексты были предсказуемые.
-  const ru = page.locator('.v-button:has(img[src*="flags/ru.png"])');
-  if (await ru.count()) { await ru.first().click(); await waitVaadin(page); }
-  await page.goto(BASE + '#!LoginView/');
-  await waitVaadin(page);
-  const pass = page.locator('input[type=password]').first();
-  if (!(await pass.count())) {
-    await page.locator('.v-button:has(img[src*="login_24.png"])').first().click();
+  const loginIcon = page.locator('.v-button:has(img[src*="login_24.png"])').first();
+  await loginIcon.waitFor({ state: 'visible', timeout: 60000 });
+  step('русский язык');
+  const ru = page.locator('.v-button:has(img[src*="flags/ru.png"])').first();
+  if (await ru.isVisible()) {
+    await ru.click();
+    await page.getByText('Рабочий стол').first().waitFor({ timeout: 30000 }).catch(() => {});
     await waitVaadin(page);
   }
-  // Поле «Пользователь» — это Vaadin ComboBox (.v-filterselect-input), «Пароль» — обычное поле.
-  const user = page.locator('input.v-filterselect-input, input.v-textfield:not([type=password])').first();
-  await user.click();
-  await user.fill(WSP_LOGIN);
+  step('открываю форму входа');
+  const pass = page.locator('input[type=password]').first();
+  if (!(await pass.isVisible().catch(() => false))) {
+    await page.locator('.v-button:has(img[src*="login_24.png"])').first().click({ timeout: 30000 });
+  }
+  await pass.waitFor({ state: 'visible', timeout: 30000 });
+  step('ввожу логин');
+  // Поле «Пользователь» — Vaadin ComboBox (.v-filterselect-input).
+  const user = page.locator('input.v-filterselect-input:visible, input.v-textfield:not([type=password]):visible').first();
+  await user.click({ timeout: 15000 });
+  await user.fill('');
+  await user.pressSequentially(WSP_LOGIN, { delay: 30 });
+  await sleep(500);
   await page.keyboard.press('Tab');
+  step('ввожу пароль');
+  await pass.click();
   await pass.fill(WSP_PASSWORD);
-  await page.locator('.v-button', { hasText: /^(Вход|Кіру|Login)$/ }).first().click();
+  step('нажимаю «Вход»');
+  await page.locator('.v-button', { hasText: /^\s*(Вход|Кіру|Login)\s*$/ }).first().click({ timeout: 15000 });
+  await pass.waitFor({ state: 'hidden', timeout: 30000 })
+    .catch(() => { throw new Error('LOGIN_FAILED: форма входа не исчезла (неверный логин/пароль или WSP изменился)'); });
   await waitVaadin(page);
-  await sleep(2000);
-  if (await page.locator('input[type=password]').count()) throw new Error('LOGIN_FAILED: после нажатия «Вход» форма входа осталась на месте');
-  log('вход выполнен');
+  step('готово');
 }
 
 // Снимает со страницы все таблицы Vaadin/HTML и видимый текст.
@@ -238,8 +250,8 @@ try {
   result.ok = true; result.stage = 'done';
   log(`готово: пар ${result.schedule.length}, предметов ${result.courses.length}`);
 } catch (e) {
-  result.error = String(e.message || e).replace(WSP_PASSWORD, '***').slice(0, 300);
-  log('ошибка на этапе', result.stage, '-', result.error.split(':')[0]);
+  result.error = String(e.message || e).split(WSP_PASSWORD).join('***').split(WSP_LOGIN).join('<login>').slice(0, 300);
+  log('ошибка на этапе', result.stage, result.loginStep ? `(${result.loginStep})` : '', '-', result.error.split('\n')[0].slice(0, 160));
 } finally {
   await browser.close();
 }
