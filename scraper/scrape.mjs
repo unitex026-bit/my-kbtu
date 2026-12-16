@@ -238,8 +238,11 @@ function mergeJournal(courses, journal) {
   for (const j of journal || []) {
     let c = courses.find(c => c.code === j.code);
     if (!c) { c = { code: j.code, name: j.option.replace(/\s*\(.*$/, ''), att1: null, att2: null, final: null }; courses.push(c); }
-    const present = Number(j.present), absent = Number(j.absent);
-    if (!Number.isNaN(absent)) { c.absences = absent; c.totalClasses = present + absent; }
+    // Итоговая строка внизу журнала есть не всегда — тогда считаем по самим записям.
+    const dated = j.rows.filter(r => /^\d{2}\.\d{2}\.\d{4}$/.test(r[0]));
+    const absent = j.absent != null ? Number(j.absent) : dated.filter(r => /отсутств/i.test(r[2])).length;
+    const present = j.present != null ? Number(j.present) : dated.length - absent;
+    c.absences = absent; c.totalClasses = present + absent;
     c.journalSum = num(j.total);
     // Последние записи журнала: дата, урок, присутствие, оценка, комментарий.
     c.journal = j.rows.filter(r => /^\d{2}\.\d{2}\.\d{4}$/.test(r[0]))
@@ -259,6 +262,9 @@ try {
   result.stage = 'menu';
   result.raw.menu = await menuItems(page);
   result.raw.pages.push(await snapshot(page, 'home'));
+  // После входа WSP открывает «Новости», а ссылки на разделы есть только на «Рабочем столе».
+  await page.goto(BASE).catch(() => {}); await waitVaadin(page);
+  result.raw.menu = await menuItems(page);
   for (const [name, re] of Object.entries(SECTIONS)) {
     result.stage = name;
     if (await openSection(page, re)) {
