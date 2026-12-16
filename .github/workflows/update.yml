@@ -1,11 +1,10 @@
 name: Обновить данные из WSP
 
 on:
-  schedule:
-    - cron: '17 * * * *'   # каждый час (GitHub может запускать с опозданием)
+  # ВРЕМЕННО ВЫКЛЮЧЕНО, пока не проверим логин (чтобы WSP не заблокировал за много неудачных входов):
+  # schedule:
+  #   - cron: '17 * * * *'   # каждый час (GitHub может запускать с опозданием)
   workflow_dispatch:        # кнопка «Run workflow» для ручного обновления
-  push:
-    branches: [main]
 
 permissions:
   contents: read

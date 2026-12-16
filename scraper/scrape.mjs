@@ -10,7 +10,8 @@ import { writeFile } from 'node:fs/promises';
 import { encryptJson } from './crypto.mjs';
 
 const BASE = 'https://wsp.kbtu.kz/';
-const { WSP_LOGIN, WSP_PASSWORD, DATA_KEY } = process.env;
+// trim(): частая ошибка — лишний пробел или перенос строки при вставке секрета.
+const WSP_LOGIN = process.env.WSP_LOGIN?.trim(), WSP_PASSWORD = process.env.WSP_PASSWORD?.trim(), DATA_KEY = process.env.DATA_KEY?.trim();
 if (!WSP_LOGIN || !WSP_PASSWORD || !DATA_KEY) { console.error('Нужны WSP_LOGIN, WSP_PASSWORD, DATA_KEY'); process.exit(1); }
 
 // Разделы, которые ищем в меню WSP после входа (рус/каз/англ). ПРЕДПОЛОЖЕНИЕ: точные
