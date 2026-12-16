@@ -259,18 +259,23 @@ function parseExams(page) {
 // «Расписание экзаменов»: сетка, где колонки — даты («17 Дек.»), блоки «CODE Предмет, Преподаватель, ауд. (11:30-13:30)».
 // По умолчанию WSP может показать не тот семестр, поэтому сначала выбираем нужный.
 async function examBlocks(page) {
-  const m = new Date().getMonth() + 1;
-  const want = (m >= 8 || m === 1) ? 'Осенний' : 'Весенний';
+  const now = new Date(), m = now.getMonth() + 1, y0 = m >= 8 ? now.getFullYear() : now.getFullYear() - 1;
+  const wantSem = (m >= 8 || m === 1) ? 'Осенний' : 'Весенний', wantYear = `${y0}-${y0 + 1}`;
+  // На странице два списка: «Год» и «Семестр». По умолчанию они пустые, и сетка тоже пустая.
+  const pick = async (input, value) => {
+    await input.click(); await input.fill(''); await input.pressSequentially(value.slice(0, 4), { delay: 40 });
+    const opt = page.locator('.v-filterselect-suggestmenu td, .v-filterselect-suggestmenu span').filter({ hasText: value }).first();
+    if (await opt.isVisible({ timeout: 3000 }).catch(() => false)) await opt.click(); else await input.press('Enter');
+    await waitVaadin(page); await page.waitForTimeout(1500);
+    return input.inputValue().catch(() => '?');
+  };
   const box = page.locator('input.v-filterselect-input');
   const n = await box.count();
-  for (let i = 0; i < n; i++) {
-    const v = await box.nth(i).inputValue().catch(() => '');
-    if (/^(Осенний|Весенний|Летний)/.test(v) && v !== want) {
-      await box.nth(i).click(); await box.nth(i).fill(''); await box.nth(i).pressSequentially(want, { delay: 30 });
-      await page.waitForTimeout(600); await box.nth(i).press('Enter'); await waitVaadin(page); await page.waitForTimeout(1500);
-      log('семестр экзаменов:', v, '→', await box.nth(i).inputValue().catch(() => '?'));
-    }
-  }
+  if (n >= 2) {
+    const yr = box.nth(n - 2), sem = box.nth(n - 1);
+    if ((await yr.inputValue().catch(() => '')) !== wantYear) log('год экзаменов →', await pick(yr, wantYear));
+    if ((await sem.inputValue().catch(() => '')) !== wantSem) log('семестр экзаменов →', await pick(sem, wantSem));
+  } else log('экзамены: не нашёл списки год/семестр, найдено', n);
   return page.evaluate(() => {
     const MON = ['Янв', 'Фев', 'Мар', 'Апр', 'Май', 'Июн', 'Июл', 'Авг', 'Сен', 'Окт', 'Ноя', 'Дек'];
     const HEAD = /^(\d{1,2})\s+([А-Яа-я]{3})/;
