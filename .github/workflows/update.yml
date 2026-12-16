@@ -1,9 +1,8 @@
 name: Обновить данные из WSP
 
 on:
-  # ВРЕМЕННО ВЫКЛЮЧЕНО, пока не проверим логин (чтобы WSP не заблокировал за много неудачных входов):
-  # schedule:
-  #   - cron: '17 * * * *'   # каждый час (GitHub может запускать с опозданием)
+  schedule:
+    - cron: '17 * * * *'   # каждый час (GitHub может запускать с опозданием)
   workflow_dispatch:        # кнопка «Run workflow» для ручного обновления
 
 permissions:
@@ -18,6 +17,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
@@ -30,7 +30,9 @@ jobs:
           cache-dependency-path: scraper/package-lock.json
       - name: Установить сборщик
         working-directory: scraper
-        run: npm ci && npx playwright install --with-deps chromium
+        run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
       - name: Собрать данные из WSP (зашифрованно)
         working-directory: scraper
         env:

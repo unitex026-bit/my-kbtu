@@ -18,10 +18,10 @@ if (!WSP_LOGIN || !WSP_PASSWORD || !DATA_KEY) { console.error('Нужны WSP_LO
 // названия пунктов уточним по скриншотам.
 const SECTIONS = {
   // Названия ссылок на «Рабочем столе» WSP (по скриншоту от 16.12.2026, русский интерфейс).
-  schedule: /^Расписание обучающегося$/,
-  grades: /^Просмотр аттестации$/,
-  journal: /^Журнал обучающегося$/,
-  transcript: /^Транскрипт$/
+  schedule: /Расписание\s+обучающегося/,
+  grades: /^\s*Просмотр\s+аттестации\s*$/,
+  journal: /^\s*Журнал\s+обучающегося\s*$/,
+  transcript: /^\s*Транскрипт\s*$/
 };
 
 const log = (...a) => console.log('[moy-kbtu]', ...a); // без персональных данных!
@@ -250,7 +250,8 @@ function mergeJournal(courses, journal) {
 
 // ---------- запуск ----------
 const result = { v: 1, updatedAt: new Date().toISOString(), ok: false, stage: 'start', student: {}, schedule: [], courses: [], raw: { menu: [], pages: [] } };
-const browser = await chromium.launch({ headless: !process.env.HEADFUL });
+// В GitHub Actions уже установлен Google Chrome — используем его (быстрее, чем скачивать Chromium).
+const browser = await chromium.launch({ headless: !process.env.HEADFUL, channel: process.env.CI ? 'chrome' : undefined });
 const page = await browser.newPage({ locale: 'ru-RU', timezoneId: 'Asia/Almaty', viewport: { width: 1400, height: 3000 } });
 try {
   result.stage = 'login';
