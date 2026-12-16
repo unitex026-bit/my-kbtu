@@ -38,20 +38,24 @@ async function login(page) {
   const resp = await page.goto(BASE, { waitUntil: 'domcontentloaded', timeout: 60000 });
   log('WSP ответил:', resp?.status());
   page.on('requestfailed', r => log('запрос не прошёл:', r.url().slice(0, 80), r.failure()?.errorText));
-  const loginIcon = page.locator('.v-button:has(img[src*="login_24.png"])').first();
-  await loginIcon.waitFor({ state: 'visible', timeout: 60000 });
+  // Кнопки-иконки Vaadin (флаг, «войти») могут иметь нулевой размер, пока не загрузилась картинка,
+  // поэтому ждём их появления в DOM и нажимаем через JS, как это сделал бы обычный клик.
+  const clickIcon = name => page.evaluate(n => {
+    const img = [...document.querySelectorAll('img')].find(i => i.src.includes(n));
+    const btn = img && img.closest('.v-button');
+    if (btn) btn.click();
+    return !!btn;
+  }, name);
+  await page.locator('img[src*="login_24.png"]').first().waitFor({ state: 'attached', timeout: 60000 });
   step('русский язык');
-  const ru = page.locator('.v-button:has(img[src*="flags/ru.png"])').first();
-  if (await ru.isVisible()) {
-    await ru.click();
+  if (await clickIcon('flags/ru.png')) {
     await page.getByText('Рабочий стол').first().waitFor({ timeout: 30000 }).catch(() => {});
     await waitVaadin(page);
+    await page.locator('img[src*="login_24.png"]').first().waitFor({ state: 'attached', timeout: 60000 });
   }
   step('открываю форму входа');
   const pass = page.locator('input[type=password]').first();
-  if (!(await pass.isVisible().catch(() => false))) {
-    await page.locator('.v-button:has(img[src*="login_24.png"])').first().click({ timeout: 30000 });
-  }
+  if (!(await pass.isVisible().catch(() => false))) await clickIcon('login_24.png');
   await pass.waitFor({ state: 'visible', timeout: 30000 });
   step('ввожу логин');
   // Поле «Пользователь» — Vaadin ComboBox (.v-filterselect-input).
@@ -256,7 +260,7 @@ try {
   if (result.stage === 'login' && result.loginStep !== 'ввожу пароль' && result.loginStep !== 'нажимаю «Вход»') {
     // До ввода данных страница публичная — можно показать в логе, что на ней.
     const diag = await page.evaluate(() => ({ url: location.href, title: document.title, text: document.body?.innerText.slice(0, 200),
-      vaadin: !!window.vaadin, html: document.documentElement.outerHTML.length })).catch(e => ({ err: String(e).slice(0, 100) }));
+      vaadin: !!window.vaadin, imgs: [...document.images].map(i => i.src.split('/').pop()).slice(0, 8), pass: !!document.querySelector('input[type=password]') })).catch(e => ({ err: String(e).slice(0, 100) }));
     log('диагностика страницы:', JSON.stringify(diag));
   }
   log('ошибка на этапе', result.stage, result.loginStep ? `(${result.loginStep})` : '', '-', result.error.split('\n')[0].slice(0, 160));
