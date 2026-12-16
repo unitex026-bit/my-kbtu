@@ -74,7 +74,17 @@ async function login(page) {
   await pass.fill(WSP_PASSWORD);
   step('нажимаю «Вход»');
   await page.locator('.v-button', { hasText: /^\s*(Вход|Кіру|Login)\s*$/ }).first().click({ timeout: 15000 });
-  const gone = await pass.waitFor({ state: 'hidden', timeout: 30000 }).then(() => true, () => false);
+  let gone = await pass.waitFor({ state: 'hidden', timeout: 15000 }).then(() => true, () => false);
+  if (!gone) {
+    log('после клика форма на месте, пробую Enter в поле пароля');
+    await pass.press('Enter');
+    gone = await pass.waitFor({ state: 'hidden', timeout: 20000 }).then(() => true, () => false);
+  }
+  if (!gone) {
+    const st = await page.evaluate(() => ({ url: location.href, text: document.body.innerText.replace(/\s+/g, ' ').slice(0, 250),
+      passLen: document.querySelector('input[type=password]')?.value.length })).catch(() => ({}));
+    log('состояние формы:', JSON.stringify(st));
+  }
   if (!gone) {
     // Текст уведомления WSP («неверный пароль» и т.п.) — без персональных данных.
     const note = await page.locator('.v-Notification, .v-errorindicator, .v-label-failure, .v-tooltip').allInnerTexts().catch(() => []);
