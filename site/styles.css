@@ -76,3 +76,8 @@ textarea { width: 100%; min-height: 120px; border-radius: 12px; border: 1px soli
 .tabs button.active { color: var(--accent); font-weight: 600; }
 .tabs button.active .ic { filter: none; opacity: 1; }
 .empty { text-align: center; padding: 30px 10px; color: var(--muted); }
+
+.motiv { background: var(--accent-soft); color: var(--text); border: none; font-size: 15px; }
+.days.seg button { font-weight: 600; }
+.card.past { opacity: .55; }
+.warn-bg { background: var(--warn); }
