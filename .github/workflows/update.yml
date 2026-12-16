@@ -1,0 +1,48 @@
+name: Обновить данные из WSP
+
+on:
+  schedule:
+    - cron: '17 * * * *'   # каждый час (GitHub может запускать с опозданием)
+  workflow_dispatch:        # кнопка «Run workflow» для ручного обновления
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: scraper/package-lock.json
+      - name: Установить сборщик
+        working-directory: scraper
+        run: npm ci && npx playwright install --with-deps chromium
+      - name: Собрать данные из WSP (зашифрованно)
+        working-directory: scraper
+        env:
+          WSP_LOGIN: ${{ secrets.WSP_LOGIN }}
+          WSP_PASSWORD: ${{ secrets.WSP_PASSWORD }}
+          DATA_KEY: ${{ secrets.DATA_KEY }}
+        run: node scrape.mjs
+        continue-on-error: true   # даже при ошибке публикуем приложение и зашифрованный отчёт об ошибке
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,249 @@
+// Автосборщик «Мой КБТУ».
+// Входит в WSP (wsp.kbtu.kz) с логином и паролем из секретов GitHub, собирает страницы,
+// шифрует результат ключом DATA_KEY и кладёт в site/data.enc.json. Открытого текста
+// с твоими данными нигде не остаётся: ни в логах, ни в репозитории.
+//
+// Переменные окружения: WSP_LOGIN, WSP_PASSWORD, DATA_KEY.
+// Локальная отладка (на своём Маке): HEADFUL=1 node scrape.mjs — покажет окно браузера.
+import { chromium } from 'playwright';
+import { writeFile } from 'node:fs/promises';
+import { encryptJson } from './crypto.mjs';
+
+const BASE = 'https://wsp.kbtu.kz/';
+const { WSP_LOGIN, WSP_PASSWORD, DATA_KEY } = process.env;
+if (!WSP_LOGIN || !WSP_PASSWORD || !DATA_KEY) { console.error('Нужны WSP_LOGIN, WSP_PASSWORD, DATA_KEY'); process.exit(1); }
+
+// Разделы, которые ищем в меню WSP после входа (рус/каз/англ). ПРЕДПОЛОЖЕНИЕ: точные
+// названия пунктов уточним по скриншотам.
+const SECTIONS = {
+  // Названия ссылок на «Рабочем столе» WSP (по скриншоту от 16.12.2026, русский интерфейс).
+  schedule: /^Расписание обучающегося$/,
+  grades: /^Просмотр аттестации$/,
+  journal: /^Журнал обучающегося$/,
+  transcript: /^Транскрипт$/
+};
+
+const log = (...a) => console.log('[moy-kbtu]', ...a); // без персональных данных!
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function waitVaadin(page) {
+  // Vaadin показывает .v-loading-indicator, пока ждёт сервер.
+  await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {});
+  await sleep(1200);
+}
+
+async function login(page) {
+  await page.goto(BASE, { waitUntil: 'domcontentloaded' });
+  await waitVaadin(page);
+  // Русский язык интерфейса (флаг ru.png), чтобы тексты были предсказуемые.
+  const ru = page.locator('.v-button:has(img[src*="flags/ru.png"])');
+  if (await ru.count()) { await ru.first().click(); await waitVaadin(page); }
+  await page.goto(BASE + '#!LoginView/');
+  await waitVaadin(page);
+  const pass = page.locator('input[type=password]').first();
+  if (!(await pass.count())) {
+    await page.locator('.v-button:has(img[src*="login_24.png"])').first().click();
+    await waitVaadin(page);
+  }
+  // Поле «Пользователь» — это Vaadin ComboBox (.v-filterselect-input), «Пароль» — обычное поле.
+  const user = page.locator('input.v-filterselect-input, input.v-textfield:not([type=password])').first();
+  await user.click();
+  await user.fill(WSP_LOGIN);
+  await page.keyboard.press('Tab');
+  await pass.fill(WSP_PASSWORD);
+  await page.locator('.v-button', { hasText: /^(Вход|Кіру|Login)$/ }).first().click();
+  await waitVaadin(page);
+  await sleep(2000);
+  if (await page.locator('input[type=password]').count()) throw new Error('LOGIN_FAILED: после нажатия «Вход» форма входа осталась на месте');
+  log('вход выполнен');
+}
+
+// Снимает со страницы все таблицы Vaadin/HTML и видимый текст.
+async function snapshot(page, name) {
+  return page.evaluate(name => {
+    const clean = s => (s || '').replace(/\s+/g, ' ').trim();
+    const tables = [];
+    document.querySelectorAll('.v-table').forEach(t => {
+      const head = [...t.querySelectorAll('.v-table-header .v-table-caption-container')].map(e => clean(e.textContent));
+      const rows = [...t.querySelectorAll('.v-table-body tr')].map(tr => [...tr.querySelectorAll('td')].map(td => clean(td.innerText)));
+      if (rows.length) tables.push({ kind: 'v-table', head, rows });
+    });
+    document.querySelectorAll('.v-grid').forEach(g => {
+      const head = [...g.querySelectorAll('thead th')].map(e => clean(e.textContent));
+      const rows = [...g.querySelectorAll('tbody tr')].map(tr => [...tr.querySelectorAll('td')].map(td => clean(td.innerText)));
+      if (rows.length) tables.push({ kind: 'v-grid', head, rows });
+    });
+    document.querySelectorAll('table').forEach(t => {
+      if (t.closest('.v-table, .v-grid')) return;
+      const rows = [...t.rows].map(r => [...r.cells].map(c => clean(c.innerText)));
+      if (rows.length > 1 && rows.some(r => r.length > 2)) tables.push({ kind: 'html', head: rows[0], rows: rows.slice(1) });
+    });
+    return { name, url: location.href, text: document.body.innerText.slice(0, 20000), tables };
+  }, name);
+}
+
+
+// Расписание в WSP — сетка Пн..Вс, где пары нарисованы отдельными плашками поверх сетки
+// (текст вида «MAT1247 Исчисление 1 Тұрсынжанова Ә.А. Л 312 (14:00-15:00)»).
+// День определяем по тому, под каким заголовком (Пн, Вт, ...) стоит плашка.
+async function scheduleBlocks(page) {
+  return page.evaluate(() => {
+    const DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+    const all = [...document.querySelectorAll('body *')];
+    const heads = all.filter(e => DAYS.includes(e.textContent.trim()) && e.children.length === 0)
+      .map(e => { const r = e.getBoundingClientRect(); return { day: DAYS.indexOf(e.textContent.trim()) + 1, x: r.left + r.width / 2 }; })
+      .filter(h => h.x > 0);
+    const TIME = /\(\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}\)\s*$/;
+    const blocks = all.filter(e => TIME.test(e.innerText || '') && ![...e.children].some(c => TIME.test(c.innerText || '')));
+    return blocks.map(e => {
+      const r = e.getBoundingClientRect(), cx = r.left + r.width / 2;
+      let best = null; for (const h of heads) if (!best || Math.abs(h.x - cx) < Math.abs(best.x - cx)) best = h;
+      return { text: e.innerText.replace(/\s+/g, ' ').trim(), day: best ? best.day : null };
+    });
+  });
+}
+
+// Шапка «Образовательная программа / ID / Студент / Год обучения».
+function parseStudent(text) {
+  const get = label => (text.match(new RegExp(label + '\\s*[\\t:]?\\s*([^\\n\\t]+)')) || [])[1]?.trim() || null;
+  return { name: get('Студент'), program: get('Образовательная программа'), id: get('\\bID'), course: get('Год обучения') };
+}
+
+
+// «Журнал обучающегося»: у каждой дисциплины своя таблица (выбор в списке «Дисциплины»),
+// внизу итог: «Общая сумма оценок:38.0 Итоговое количество присутствия: 11 Итоговое количество отсутствия: 1».
+async function journalAll(page) {
+  const out = [];
+  // Третий выпадающий список на странице — «Дисциплины» (первые два: Год и Семестр).
+  const combo = page.locator('.v-filterselect').nth(2);
+  const openList = async () => { await combo.locator('.v-filterselect-button').click(); await sleep(800); };
+  await openList();
+  const options = await page.locator('.v-filterselect-suggestmenu td.gwt-MenuItem, .v-filterselect-suggestmenu .gwt-MenuItem')
+    .allInnerTexts().then(a => a.map(t => t.trim()).filter(Boolean));
+  await page.keyboard.press('Escape');
+  for (const opt of options) {
+    await openList();
+    await page.locator('.v-filterselect-suggestmenu .gwt-MenuItem', { hasText: opt }).first().click();
+    await waitVaadin(page);
+    const data = await page.evaluate(() => {
+      const clean = s => (s || '').replace(/\s+/g, ' ').trim();
+      const rows = [...document.querySelectorAll('.v-table-body tr')].map(tr => [...tr.querySelectorAll('td')].map(td => clean(td.innerText)));
+      const text = document.body.innerText;
+      return { rows, total: (text.match(/Общая сумма оценок:\s*([\d.,]+)/) || [])[1] || null,
+        present: (text.match(/количество присутствия:\s*(\d+)/) || [])[1] || null,
+        absent: (text.match(/количество отсутствия:\s*(\d+)/) || [])[1] || null };
+    });
+    out.push({ option: opt, code: (opt.match(/\(([^()]+)\)\s*\([^()]+\)\s*$/) || [])[1]?.replace(/\.$/, '') || null, ...data });
+  }
+  return out;
+}
+
+// Все кликабельные пункты меню после входа — чтобы понять навигацию WSP.
+async function menuItems(page) {
+  return page.evaluate(() => [...document.querySelectorAll('.v-menubar-menuitem, .v-button, .v-link, .v-tree-node-caption, .v-tabsheet-tabitem')]
+    .map(e => e.innerText.replace(/\s+/g, ' ').trim()).filter(t => t && t.length < 80));
+}
+
+async function openSection(page, re) {
+  const loc = page.locator('.v-menubar-menuitem, .v-button, .v-link, .v-tree-node-caption, .v-tabsheet-tabitem, a', { hasText: re });
+  if (!(await loc.count())) return false;
+  await loc.first().click();
+  await waitVaadin(page);
+  // Подменю у Vaadin MenuBar раскрывается отдельным попапом — пробуем пункт внутри него.
+  const sub = page.locator('.v-menubar-popup .v-menubar-menuitem', { hasText: re });
+  if (await sub.count()) { await sub.first().click(); await waitVaadin(page); }
+  return true;
+}
+
+// ---------- разбор (ПРЕДПОЛОЖЕНИЯ, уточним по настоящим страницам) ----------
+const num = s => { const m = String(s ?? '').replace(',', '.').match(/-?\d+(\.\d+)?/); return m ? Number(m[0]) : null; };
+
+const LESSON_RE = /^(\S+?)\.?\s+(.+?)\s+(\S+\s+[^\s.]\.(?:[^\s.]\.?|\.)?)\s+(Л|П|Лаб|ЛБ)\s+(.*?)\s*\((\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})\)\s*$/;
+const TYPES = { 'Л': 'Лекция', 'П': 'Практика', 'Лаб': 'Лаб', 'ЛБ': 'Лаб' };
+const pad = t => t.padStart(5, '0');
+
+function parseSchedule(blocks) {
+  const out = [];
+  for (const b of blocks || []) {
+    const m = b.text.match(LESSON_RE);
+    if (!m || !b.day) continue;
+    const [, code, subject, teacher, type, place, start, end] = m;
+    out.push({ day: b.day, start: pad(start), end: pad(end), code, subject, type: TYPES[type] || type,
+      room: place.replace(/\s*\(.*$/, '') || place, place, teacher: teacher.replace(/\.\.$/, '.') });
+  }
+  out.sort((a, b) => a.day - b.day || a.start.localeCompare(b.start));
+  // Склеиваем подряд идущие часы одной пары (08:00-09:00 + 09:00-10:00 → 08:00-10:00).
+  const merged = [];
+  for (const l of out) {
+    const p = merged[merged.length - 1];
+    if (p && p.day === l.day && p.code === l.code && p.type === l.type && p.place === l.place && p.end === l.start) p.end = l.end;
+    else merged.push({ ...l });
+  }
+  return merged;
+}
+
+// «Просмотр аттестации»: строки «КОД | Название | 1 атт | 2 атт | ... | ... | ...» без заголовков.
+// ПРЕДПОЛОЖЕНИЕ: 5-я колонка — экзамен, дальше итог и буква (сейчас пустые, проверим после финалов).
+function parseGrades(page) {
+  const out = [], seen = new Set();
+  for (const t of page?.tables || []) {
+    for (const r of [t.head, ...t.rows]) {
+      if (!r || r.length < 4 || !/^[A-Z]{2,4}\d{3,4}[A-Za-zА-Яа-я]?\.?$/.test(r[0]) || seen.has(r[0])) continue;
+      seen.add(r[0]);
+      out.push({ code: r[0].replace(/\.$/, ''), name: r[1], credits: null, att1: num(r[2]), att2: num(r[3]),
+        final: num(r[4]), totalWsp: num(r[5]), letterWsp: r[6] || null, absences: null, totalClasses: null });
+    }
+  }
+  return out;
+}
+
+function mergeJournal(courses, journal) {
+  for (const j of journal || []) {
+    let c = courses.find(c => c.code === j.code);
+    if (!c) { c = { code: j.code, name: j.option.replace(/\s*\(.*$/, ''), att1: null, att2: null, final: null }; courses.push(c); }
+    const present = Number(j.present), absent = Number(j.absent);
+    if (!Number.isNaN(absent)) { c.absences = absent; c.totalClasses = present + absent; }
+    c.journalSum = num(j.total);
+    // Последние записи журнала: дата, урок, присутствие, оценка, комментарий.
+    c.journal = j.rows.filter(r => /^\d{2}\.\d{2}\.\d{4}$/.test(r[0]))
+      .map(r => ({ date: r[0], lesson: r[1], present: !/отсутств/i.test(r[2]), mark: num(r[3]), comment: r[4] || '' }));
+  }
+  return courses;
+}
+
+// ---------- запуск ----------
+const result = { v: 1, updatedAt: new Date().toISOString(), ok: false, stage: 'start', student: {}, schedule: [], courses: [], raw: { menu: [], pages: [] } };
+const browser = await chromium.launch({ headless: !process.env.HEADFUL });
+const page = await browser.newPage({ locale: 'ru-RU', timezoneId: 'Asia/Almaty', viewport: { width: 1400, height: 3000 } });
+try {
+  result.stage = 'login';
+  await login(page);
+  result.stage = 'menu';
+  result.raw.menu = await menuItems(page);
+  result.raw.pages.push(await snapshot(page, 'home'));
+  for (const [name, re] of Object.entries(SECTIONS)) {
+    result.stage = name;
+    if (await openSection(page, re)) {
+      const snap = await snapshot(page, name);
+      if (name === 'journal') { snap.journal = await journalAll(page).catch(e => ({ error: String(e.message).slice(0, 200) })); }
+      if (name === 'schedule') { snap.blocks = await scheduleBlocks(page); result.student = parseStudent(snap.text); }
+      result.raw.pages.push(snap); log('раздел собран:', name);
+    }
+    else log('раздел не найден в меню:', name);
+    await page.goto(BASE).catch(() => {}); await waitVaadin(page);
+  }
+  const byName = n => result.raw.pages.find(p => p.name === n);
+  result.schedule = parseSchedule(byName('schedule')?.blocks);
+  result.courses = mergeJournal(parseGrades(byName('grades')), Array.isArray(byName('journal')?.journal) ? byName('journal').journal : []);
+  result.ok = true; result.stage = 'done';
+  log(`готово: пар ${result.schedule.length}, предметов ${result.courses.length}`);
+} catch (e) {
+  result.error = String(e.message || e).replace(WSP_PASSWORD, '***').slice(0, 300);
+  log('ошибка на этапе', result.stage, '-', result.error.split(':')[0]);
+} finally {
+  await browser.close();
+}
+const box = await encryptJson(result, DATA_KEY);
+await writeFile(new URL('../site/data.enc.json', import.meta.url), JSON.stringify(box));
+log('зашифрованные данные записаны');
+if (!result.ok) process.exitCode = 1;
