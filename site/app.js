@@ -15,7 +15,7 @@ const SCALE = [
 // Порог пропусков (ПРЕДПОЛОЖЕНИЕ): >20% — внимание, ≥30% — опасно.
 
 let state = loadData();
-let tab = ['today','schedule','grades','attendance','tips','settings'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'today';
+let tab = ['today','schedule','grades','attendance','prep','tips','settings'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'today';
 let selectedDay = todayDay() || 1;
 
 // ---------- данные ----------
@@ -56,7 +56,7 @@ async function syncNow(passOverride) {
     if (!r.ok) throw new Error('файл с данными пока не опубликован');
     let d;
     try { d = await decryptBox(await r.json(), pass); } catch (e) { throw new Error('не подошёл ключ доступа'); }
-    if (passOverride) localStorage.setItem(KEY_KEY, passOverride);
+    if (passOverride) { localStorage.setItem(KEY_KEY, passOverride); if (typeof prepData !== 'undefined' && !prepData) prepError = null; }
     localStorage.setItem(RAW_KEY, JSON.stringify(d.raw || { pages: [] }));
     info.serverAt = d.updatedAt; info.ok = d.ok; info.error = d.ok ? null : `WSP: ошибка на этапе «${d.stage}»: ${d.error || ''}`;
     if (d.ok) {
@@ -286,6 +286,7 @@ function viewGrades() {
   const g = gpa(state.courses), gp = gpaOf(state.courses), gmax = gpaOf(state.courses, 'max'), gmin = gpaOf(state.courses, 'pass');
   return `<div class="card"><div class="row"><div><b>${g != null ? 'GPA за семестр' : 'Прогноз GPA'}</b><div class="small muted">${g != null ? 'по выставленным экзаменам' : 'если сдашь экзамены на уровне семестра'}</div></div><div class="grade">${g != null ? g.toFixed(2) : gp != null ? gp.toFixed(2) : '—'}</div></div>
     ${g == null && gp != null ? `<div class="parts"><span>максимум (все экзамены на 40): <b>${gmax.toFixed(2)}</b></span><span>если экзамены на 20/40: <b>${gmin.toFixed(2)}</b></span></div>` : ''}</div>
+  <button class="card subj" id="toTips"><b>💡 Советы</b><div class="small muted">Что подтянуть и сколько набрать на экзаменах</div></button>
   <p class="small muted" style="margin:4px">Нажми на предмет — покажу, сколько нужно на экзамене для каждой оценки.</p>
   ${state.courses.map(c => {
     const t = total(c), max = (c.att1 != null ? 30 : 0) + (c.att2 != null ? 30 : 0) + (c.final != null ? 40 : 0);
@@ -330,7 +331,7 @@ function viewAttendance() {
 }
 
 function viewTips() {
-  return `<p class="small muted" style="margin:4px">Подсказки по твоим оценкам, пропускам и экзаменам. Обновляются вместе с данными.</p>
+  return `<button class="link" id="tipsBack">‹ Оценки</button><p class="small muted" style="margin:4px">Подсказки по твоим оценкам, пропускам и экзаменам. Обновляются вместе с данными.</p>
   ${buildTips().map(t => `<div class="card"><b>${t.icon} ${esc(t.title)}</b><div class="small" style="margin-top:4px">${esc(t.text)}</div></div>`).join('')}`;
 }
 
@@ -380,10 +381,11 @@ function render() {
   document.getElementById('sub').textContent = d.toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' }) + (s.semester ? ' · ' + s.semester : '');
   const b = document.getElementById('dataBadge');
   b.textContent = state.demo ? 'демо' : 'из WSP'; b.className = 'badge' + (state.demo ? ' demo' : '');
-  const views = { today: viewToday, schedule: viewSchedule, grades: viewGrades, attendance: viewAttendance, tips: viewTips, settings: viewSettings };
+  const views = { today: viewToday, schedule: viewSchedule, grades: viewGrades, attendance: viewAttendance, tips: viewTips, prep: viewPrep, settings: viewSettings };
   document.getElementById('view').innerHTML = views[tab]();
   document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('active', x.dataset.tab === tab));
   bindView();
+  if (tab === 'prep') bindPrep();
 }
 function bindView() {
   document.querySelectorAll('.days button[data-day]').forEach(x => x.onclick = () => { selectedDay = +x.dataset.day; render(); });
@@ -405,6 +407,10 @@ function bindView() {
   if (eb) eb.onclick = () => navigator.clipboard.writeText(JSON.stringify(state, null, 2)).then(() => { eb.textContent = 'Скопировано ✓'; });
   const cr = document.getElementById('copyRaw');
   if (cr) cr.onclick = () => navigator.clipboard.writeText(localStorage.getItem(RAW_KEY)).then(() => { cr.textContent = 'Скопировано ✓'; });
+  const tbk = document.getElementById('tipsBack');
+  if (tbk) tbk.onclick = () => { tab = 'grades'; render(); };
+  const tt = document.getElementById('toTips');
+  if (tt) tt.onclick = () => { tab = 'tips'; render(); window.scrollTo(0, 0); };
   const rb = document.getElementById('resetBtn');
   if (rb) rb.onclick = () => { localStorage.removeItem(STORE_KEY); localStorage.removeItem(RAW_KEY); localStorage.removeItem(KEY_KEY); localStorage.removeItem(SYNC_KEY); state = structuredClone(window.DEMO_DATA); render(); };
 }

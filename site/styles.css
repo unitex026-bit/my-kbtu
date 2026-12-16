@@ -81,3 +81,20 @@ textarea { width: 100%; min-height: 120px; border-radius: 12px; border: 1px soli
 .days.seg button { font-weight: 600; }
 .card.past { opacity: .55; }
 .warn-bg { background: var(--warn); }
+
+/* Подготовка */
+.inp { width: 100%; padding: 11px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 16px; }
+button.card.subj { display: block; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.bar { height: 6px; border-radius: 3px; background: var(--line); margin-top: 8px; overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--good); }
+.link { background: none; border: none; color: var(--accent); font: inherit; padding: 6px 4px; cursor: pointer; text-align: left; }
+.qline { display: block; width: 100%; color: var(--text); padding: 6px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.flash .fq, .fq { font-weight: 600; font-size: 17px; margin: 4px 0 8px; }
+.fa { margin: 8px 0; white-space: normal; font-size: 15px; }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.row2 .btn { margin-top: 0; }
+.opt { display: block; width: 100%; text-align: left; padding: 11px 12px; margin-top: 8px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; cursor: pointer; }
+.opt.right { border-color: var(--good); background: rgba(22,163,74,.12); }
+.opt.wrong { border-color: var(--bad); background: rgba(220,38,38,.12); }
+.theory p { margin: 6px 0; }
+mark { background: #fde68a; color: inherit; border-radius: 3px; }

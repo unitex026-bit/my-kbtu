@@ -1,6 +1,6 @@
 // Офлайн-кэш: приложение открывается даже без интернета.
-const CACHE = 'moy-kbtu-v3';
-const FILES = ['./', 'index.html', 'app.js', 'styles.css', 'demo-data.js', 'manifest.webmanifest',
+const CACHE = 'moy-kbtu-v4';
+const FILES = ['./', 'index.html', 'app.js', 'prep.js', 'styles.css', 'demo-data.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
