@@ -18,7 +18,8 @@ if (!WSP_LOGIN || !WSP_PASSWORD || !DATA_KEY) { console.error('Нужны WSP_LO
 // названия пунктов уточним по скриншотам.
 const SECTIONS = {
   // Названия ссылок на «Рабочем столе» WSP (по скриншоту от 16.12.2026, русский интерфейс).
-  schedule: /Расписание\s+обучающегося/,
+  schedule: /^\s*Расписание\s+обучающегося\s*$/,
+  exams: /Расписание\s+экзаменов\s+обучающегося/,
   grades: /^\s*Просмотр\s+аттестации\s*$/,
   journal: /^\s*Журнал\s+обучающегося\s*$/,
   transcript: /^\s*Транскрипт\s*$/
@@ -213,8 +214,8 @@ function parseSchedule(blocks) {
   const merged = [];
   for (const l of out) {
     const p = merged[merged.length - 1];
-    if (p && p.day === l.day && p.code === l.code && p.type === l.type && p.place === l.place && p.end === l.start) p.end = l.end;
-    else merged.push({ ...l });
+    if (p && p.day === l.day && p.code === l.code && p.type === l.type && p.place === l.place && p.end === l.start) { p.end = l.end; p.slots++; }
+    else merged.push({ ...l, slots: 1 }); // slots — сколько отдельных пар (часов) склеено
   }
   return merged;
 }
@@ -232,6 +233,26 @@ function parseGrades(page) {
     }
   }
   return out;
+}
+
+
+// «Расписание экзаменов обучающегося». ПРЕДПОЛОЖЕНИЕ о формате: строки с датой дд.мм.гггг,
+// временем и кодом дисциплины. Уточню по первому настоящему сбору (сырые данные сохраняются).
+function parseExams(page) {
+  const out = [];
+  const CODE = /\b([A-Z]{2,4}\d{3,4}[A-Za-zА-Яа-я]?)\.?(?=\s|$)/;
+  const rows = [];
+  for (const t of page?.tables || []) for (const r of [t.head, ...t.rows]) if (r) rows.push(r.join(' | '));
+  if (!rows.length && page?.text) rows.push(...page.text.split('\n'));
+  for (const line of rows) {
+    const date = line.match(/(\d{2})\.(\d{2})\.(\d{4})/);
+    const code = line.match(CODE);
+    if (!date || !code) continue;
+    const time = line.match(/(\d{1,2}:\d{2})(?:\s*-\s*(\d{1,2}:\d{2}))?/);
+    out.push({ date: `${date[3]}-${date[2]}-${date[1]}`, start: time ? time[1].padStart(5, '0') : null, end: time?.[2]?.padStart(5, '0') || null,
+      code: code[1], raw: line.slice(0, 300) });
+  }
+  return out.sort((a, b) => (a.date + (a.start || '')).localeCompare(b.date + (b.start || '')));
 }
 
 function mergeJournal(courses, journal) {
@@ -278,9 +299,10 @@ try {
   }
   const byName = n => result.raw.pages.find(p => p.name === n);
   result.schedule = parseSchedule(byName('schedule')?.blocks);
+  result.exams = parseExams(byName('exams'));
   result.courses = mergeJournal(parseGrades(byName('grades')), Array.isArray(byName('journal')?.journal) ? byName('journal').journal : []);
   result.ok = true; result.stage = 'done';
-  log(`готово: пар ${result.schedule.length}, предметов ${result.courses.length}`);
+  log(`готово: пар ${result.schedule.length}, предметов ${result.courses.length}, экзаменов ${result.exams.length}`);
 } catch (e) {
   result.error = String(e.message || e).split(WSP_PASSWORD).join('***').split(WSP_LOGIN).join('<login>').slice(0, 300);
   if (result.stage === 'login' && result.loginStep !== 'ввожу пароль' && result.loginStep !== 'нажимаю «Вход»') {
