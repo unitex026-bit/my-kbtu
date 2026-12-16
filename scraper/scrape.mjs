@@ -63,15 +63,23 @@ async function login(page) {
   await user.click({ timeout: 15000 });
   await user.fill('');
   await user.pressSequentially(WSP_LOGIN, { delay: 30 });
-  await sleep(500);
-  await page.keyboard.press('Tab');
+  await sleep(800);
+  // В Vaadin ComboBox введённое значение фиксируется по Enter (Tab может его сбросить).
+  await page.keyboard.press('Enter');
+  await waitVaadin(page);
+  const kept = await user.inputValue().catch(() => '');
+  log('логин в поле сохранился:', kept.trim().toLowerCase() === WSP_LOGIN.trim().toLowerCase() ? 'да' : `нет (длина ${kept.length} из ${WSP_LOGIN.length})`);
   step('ввожу пароль');
   await pass.click();
   await pass.fill(WSP_PASSWORD);
   step('нажимаю «Вход»');
   await page.locator('.v-button', { hasText: /^\s*(Вход|Кіру|Login)\s*$/ }).first().click({ timeout: 15000 });
-  await pass.waitFor({ state: 'hidden', timeout: 30000 })
-    .catch(() => { throw new Error('LOGIN_FAILED: форма входа не исчезла (неверный логин/пароль или WSP изменился)'); });
+  const gone = await pass.waitFor({ state: 'hidden', timeout: 30000 }).then(() => true, () => false);
+  if (!gone) {
+    // Текст уведомления WSP («неверный пароль» и т.п.) — без персональных данных.
+    const note = await page.locator('.v-Notification, .v-errorindicator, .v-label-failure, .v-tooltip').allInnerTexts().catch(() => []);
+    throw new Error('LOGIN_FAILED: форма входа не исчезла. Сообщение WSP: ' + (note.join(' | ').replace(/\s+/g, ' ').slice(0, 200) || 'нет'));
+  }
   await waitVaadin(page);
   step('готово');
 }
