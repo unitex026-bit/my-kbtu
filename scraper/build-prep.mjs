@@ -46,12 +46,22 @@ function yearQuiz() {
   return out;
 }
 
+// Экзамены со скриншота WSP (запасной вариант, пока сборщик их не подтянет).
+const exams = [
+  { date: '2026-12-08', start: '14:00', end: '15:40', code: 'PHE108d', subject: 'Физическая культура', room: 'ОФП' },
+  { date: '2026-12-15', start: '13:00', end: '16:00', code: 'PET1206', subject: 'Введение в нефтегазовый инжиниринг', room: '726' },
+  { date: '2026-12-17', start: '11:30', end: '13:30', code: 'MAT1247', subject: 'Исчисление 1', room: '269' },
+  { date: '2026-12-19', start: '17:00', end: '20:00', code: 'LAN1176', subject: 'Профессиональный казахский язык (C2)', room: '222' },
+  { date: '2026-12-23', start: '17:00', end: '20:00', code: 'HUM1101K', subject: 'История Казахстана (на каз)', room: 'Independence hall' },
+  { date: '2026-12-25', start: '09:00', end: '10:30', code: 'LAN1196', subject: 'Английский язык (A2)', room: '444' },
+];
+
 const prep = {
-  v: 1,
+  v: 1, exams,
   builtAt: new Date().toISOString(),
   subjects: [
     {
-      id: 'history', name: 'История Казахстана', icon: '🏛️', lang: 'kk',
+      id: 'history', code: 'HUM1101K', name: 'История Казахстана', icon: '🏛️', lang: 'kk',
       about: 'Экзамен на казахском: билет из 3 вопросов. 82 вопроса: 75 из 25 билетов + 7 дополнительных. Оқытушы — Арман Жұмаділ: билеттен бөлек «міндетті оқу» тізімін де сұрайды.',
       cards, mustKnow: extra,
       quiz: [...extra.quiz, ...yearQuiz()],

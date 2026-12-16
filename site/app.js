@@ -63,7 +63,7 @@ async function syncNow(passOverride) {
       const next = state.demo ? { student: {}, schedule: [], courses: [] } : structuredClone(state);
       if (d.schedule?.length) next.schedule = d.schedule;
       if (d.courses?.length) next.courses = d.courses;
-      if (Array.isArray(d.exams)) next.exams = d.exams;
+      if (Array.isArray(d.exams) && d.exams.length) next.exams = d.exams;
       if (d.student && Object.keys(d.student).length) next.student = d.student;
       next.updatedAt = d.updatedAt;
       if (!d.schedule?.length || !d.courses?.length) info.error = 'Вход в WSP работает, но часть страниц ещё не разобрана (сборщик настраивается).';
@@ -429,7 +429,7 @@ window.addEventListener('message', e => {
 });
 
 render();
-syncNow();
+syncNow().then(() => loadPrep());
 document.addEventListener('visibilitychange', () => { if (!document.hidden) syncNow(); });
 setInterval(() => { if (tab === 'today') render(); }, 60000); // «следующая пара через N мин» обновляется сама
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');

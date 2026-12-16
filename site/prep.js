@@ -22,9 +22,11 @@ async function loadPrep() {
       if (!r.ok) throw new Error('материалы ещё не опубликованы');
       try { prepData = await decryptBox(await r.json(), pass); } catch (e) { throw new Error('не подошёл ключ доступа'); }
       prepError = null;
+      // запасные даты экзаменов, если сборщик их ещё не прислал
+      if (!(state.exams || []).length && prepData.exams?.length) { state.exams = prepData.exams; if (!state.demo) saveData(state); else render(); }
     } catch (e) { prepError = e.message; }
     prepLoading = null;
-    if (tab === 'prep') render();
+    if (tab === 'prep' || tab === 'today' || tab === 'schedule') render();
   })();
   return prepLoading;
 }
@@ -33,6 +35,22 @@ const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { c
 const subj = id => prepData.subjects.find(s => s.id === id);
 const nl = s => esc(s).replace(/\n/g, '<br>');
 const back = (label, to) => `<button class="link" data-pv='${JSON.stringify(to)}'>‹ ${esc(label)}</button>`;
+
+// ---------- экзамен по предмету и план ----------
+function examOf(s) { const c = normCode(s.code || ''); return (state.exams || []).find(e => normCode(e.code) === c); }
+function planFor(s, n) {
+  if (n == null) return '';
+  if (n < 0) return 'Экзамен уже прошёл.';
+  const tips = {
+    calc: n <= 1 ? 'Сегодня: реши нулевой вариант целиком на время (2 часа), потом 20–30 задач в тренажёре по темам, где ошибся. Формулы повтори перед сном.'
+      : 'Каждый день: 1 тема теории + 15 задач в тренажёре. За день до экзамена — нулевой вариант на время.',
+    history: n <= 2 ? 'Последние дни: прогони все карточки с отметкой «повторить», перечитай «Міндетті оқу / білу» и тезисы — без них Жұмаділ может завалить.'
+      : `Осталось ${n} дн.: по ${Math.ceil(82 / Math.max(1, n - 1))} карточек в день + раздел «Міндетті оқу / білу». Последний день — только повтор.`,
+    kaz: n <= 1 ? 'Сегодня: перечитай 5 планов ответов и напиши один ойтолғам на время (40 мин). Абайтану и калька — обязательно.'
+      : 'Каждый день: 2 темы конспекта + квиз. Потренируйся писать ответ по плану на время.',
+  };
+  return tips[s.id] || '';
+}
 
 // ---------- карточки ----------
 function cardsOf(s) {
@@ -198,9 +216,10 @@ function viewPrep() {
 function viewPrepHome() {
   return `<div class="card"><b>🎓 Спроси учителя</b><div class="small muted" style="margin:4px 0 8px">Напиши тему или вопрос своими словами — найду ответ в билетах, конспектах и формулах.</div>
     <form id="teacherForm"><input id="teacherBox" class="inp" placeholder="например: Алаш съезі, Лопиталь, калька" value="${esc(teacherQ)}"></form></div>
-  ${prepData.subjects.map(s => { const all = cardsOf(s).length, k = knownCount(s);
+  ${prepData.subjects.slice().sort((a, b) => (examOf(a)?.date || '9') .localeCompare(examOf(b)?.date || '9')).map(s => { const all = cardsOf(s).length, k = knownCount(s), e = examOf(s), n = e ? daysTo(e.date) : null;
     return `<button class="card subj" data-pv='${JSON.stringify({ s: s.id, mode: 'subject' })}'>
       <div class="row"><b>${s.icon} ${esc(s.name)}</b><span class="small muted">${k}/${all} знаю</span></div>
+      ${e ? `<div class="small ${n != null && n <= 2 && n >= 0 ? 'warn' : 'muted'}">Экзамен ${n >= 0 ? inDays(n) : 'прошёл'}: ${fmtDate(e.date)}, ${e.start}${e.room ? ', ауд. ' + esc(e.room) : ''}</div>` : ''}
       <div class="bar"><i style="width:${all ? Math.round(k / all * 100) : 0}%"></i></div></button>`; }).join('')}
   <p class="small muted" style="margin:4px">Прогресс хранится только на этом телефоне.</p>`;
 }
@@ -210,6 +229,8 @@ function viewSubject(s) {
   const best = prepProgress().best[s.id];
   return `${back('Все предметы', { mode: 'home' })}
   <h2>${s.icon} ${esc(s.name)}</h2>
+  ${(() => { const e = examOf(s); if (!e) return ''; const n = daysTo(e.date);
+    return `<div class="card ${n >= 0 && n <= 2 ? 'hero' : ''}"><b>Экзамен ${n >= 0 ? inDays(n) : 'прошёл'}</b> · ${fmtDate(e.date)}, ${e.start}–${e.end || ''}${e.room ? ', ауд. ' + esc(e.room) : ''}<div class="small" style="margin-top:6px">📋 ${esc(planFor(s, n))}</div></div>`; })()}
   <div class="card small">${nl(s.about || '')}</div>
   ${s.mustKnow ? b('must', '⚠️', 'Міндетті оқу / білу', 'Что оқытушы велел прочитать: книги, тезисы, факты') : ''}
   ${s.cards ? b('tickets', '🎫', 'Билеты', '25 билетов по 3 вопроса + вопросы 76–82') : ''}

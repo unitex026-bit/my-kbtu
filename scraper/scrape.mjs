@@ -255,6 +255,52 @@ function parseExams(page) {
   return out.sort((a, b) => (a.date + (a.start || '')).localeCompare(b.date + (b.start || '')));
 }
 
+
+// «Расписание экзаменов»: сетка, где колонки — даты («17 Дек.»), блоки «CODE Предмет, Преподаватель, ауд. (11:30-13:30)».
+// По умолчанию WSP может показать не тот семестр, поэтому сначала выбираем нужный.
+async function examBlocks(page) {
+  const m = new Date().getMonth() + 1;
+  const want = (m >= 8 || m === 1) ? 'Осенний' : 'Весенний';
+  const box = page.locator('input.v-filterselect-input');
+  const n = await box.count();
+  for (let i = 0; i < n; i++) {
+    const v = await box.nth(i).inputValue().catch(() => '');
+    if (/^(Осенний|Весенний|Летний)/.test(v) && v !== want) {
+      await box.nth(i).click(); await box.nth(i).fill(''); await box.nth(i).pressSequentially(want, { delay: 30 });
+      await page.waitForTimeout(600); await box.nth(i).press('Enter'); await waitVaadin(page); await page.waitForTimeout(1500);
+      log('семестр экзаменов:', v, '→', await box.nth(i).inputValue().catch(() => '?'));
+    }
+  }
+  return page.evaluate(() => {
+    const MON = ['Янв', 'Фев', 'Мар', 'Апр', 'Май', 'Июн', 'Июл', 'Авг', 'Сен', 'Окт', 'Ноя', 'Дек'];
+    const HEAD = /^(\d{1,2})\s+([А-Яа-я]{3})/;
+    const all = [...document.querySelectorAll('body *')];
+    const heads = all.filter(e => e.children.length === 0 && HEAD.test(e.textContent.trim()) && MON.includes(e.textContent.trim().match(HEAD)[2]))
+      .map(e => { const r = e.getBoundingClientRect(); const [, d, mon] = e.textContent.trim().match(HEAD); return { d: +d, m: MON.indexOf(mon) + 1, x: r.left + r.width / 2 }; })
+      .filter(h => h.x > 0);
+    const TIME = /\(\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}\)\s*$/;
+    const blocks = all.filter(e => TIME.test(e.innerText || '') && ![...e.children].some(c => TIME.test(c.innerText || '')));
+    return blocks.map(e => {
+      const r = e.getBoundingClientRect(), cx = r.left + r.width / 2;
+      let best = null; for (const h of heads) if (!best || Math.abs(h.x - cx) < Math.abs(best.x - cx)) best = h;
+      return { text: e.innerText.replace(/\s+/g, ' ').trim(), d: best?.d, m: best?.m };
+    });
+  });
+}
+function parseExamBlocks(blocks) {
+  const now = new Date(), y0 = now.getMonth() + 1 >= 8 ? now.getFullYear() : now.getFullYear() - 1;
+  const out = [];
+  for (const b of blocks || []) {
+    const t = b.text.match(/^(\S+?)\.?\s+(.*?)\s*\((\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})\)\s*$/);
+    if (!t || !b.d) continue;
+    const parts = t[2].split(/\s*,\s*/);
+    const y = b.m >= 8 ? y0 : y0 + 1;
+    out.push({ date: `${y}-${String(b.m).padStart(2, '0')}-${String(b.d).padStart(2, '0')}`, start: t[3].padStart(5, '0'), end: t[4].padStart(5, '0'),
+      code: t[1], subject: parts[0], room: parts.length > 2 ? parts[parts.length - 1] : null });
+  }
+  return out.sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
+}
+
 function mergeJournal(courses, journal) {
   for (const j of journal || []) {
     let c = courses.find(c => c.code === j.code);
@@ -291,6 +337,7 @@ try {
     if (await openSection(page, re)) {
       const snap = await snapshot(page, name);
       if (name === 'journal') { snap.journal = await journalAll(page).catch(e => ({ error: String(e.message).slice(0, 200) })); }
+      if (name === 'exams') { snap.blocks = await examBlocks(page).catch(e => { log('экзамены: ошибка', String(e.message).slice(0, 120)); return []; }); }
       if (name === 'schedule') { snap.blocks = await scheduleBlocks(page); result.student = parseStudent(snap.text); }
       result.raw.pages.push(snap); log('раздел собран:', name);
     }
@@ -299,7 +346,8 @@ try {
   }
   const byName = n => result.raw.pages.find(p => p.name === n);
   result.schedule = parseSchedule(byName('schedule')?.blocks);
-  result.exams = parseExams(byName('exams'));
+  result.exams = parseExamBlocks(byName('exams')?.blocks);
+  if (!result.exams.length) result.exams = parseExams(byName('exams'));
   result.courses = mergeJournal(parseGrades(byName('grades')), Array.isArray(byName('journal')?.journal) ? byName('journal').journal : []);
   result.ok = true; result.stage = 'done';
   log(`готово: пар ${result.schedule.length}, предметов ${result.courses.length}, экзаменов ${result.exams.length}`);
