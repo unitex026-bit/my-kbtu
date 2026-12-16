@@ -35,7 +35,9 @@ async function waitVaadin(page) {
 async function login(page) {
   const step = name => { result.loginStep = name; log('вход:', name); };
   step('открываю WSP');
-  await page.goto(BASE, { waitUntil: 'domcontentloaded' });
+  const resp = await page.goto(BASE, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  log('WSP ответил:', resp?.status());
+  page.on('requestfailed', r => log('запрос не прошёл:', r.url().slice(0, 80), r.failure()?.errorText));
   const loginIcon = page.locator('.v-button:has(img[src*="login_24.png"])').first();
   await loginIcon.waitFor({ state: 'visible', timeout: 60000 });
   step('русский язык');
@@ -251,6 +253,12 @@ try {
   log(`готово: пар ${result.schedule.length}, предметов ${result.courses.length}`);
 } catch (e) {
   result.error = String(e.message || e).split(WSP_PASSWORD).join('***').split(WSP_LOGIN).join('<login>').slice(0, 300);
+  if (result.stage === 'login' && result.loginStep !== 'ввожу пароль' && result.loginStep !== 'нажимаю «Вход»') {
+    // До ввода данных страница публичная — можно показать в логе, что на ней.
+    const diag = await page.evaluate(() => ({ url: location.href, title: document.title, text: document.body?.innerText.slice(0, 200),
+      vaadin: !!window.vaadin, html: document.documentElement.outerHTML.length })).catch(e => ({ err: String(e).slice(0, 100) }));
+    log('диагностика страницы:', JSON.stringify(diag));
+  }
   log('ошибка на этапе', result.stage, result.loginStep ? `(${result.loginStep})` : '', '-', result.error.split('\n')[0].slice(0, 160));
 } finally {
   await browser.close();
